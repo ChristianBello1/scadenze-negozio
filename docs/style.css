@@ -116,6 +116,8 @@ input:focus { outline: none; border-color: var(--inchiostro); }
   display: flex; gap: 12px; align-items: center; background: var(--carta); border-radius: 16px;
   padding: 10px; box-shadow: var(--ombra); cursor: pointer; border-left: 5px solid transparent;
 }
+/* Il browser disegna solo le voci visibili sullo schermo, non tutte le 500 */
+.voce { content-visibility: auto; contain-intrinsic-size: auto 84px; }
 .voce.l-urgente, .voce.l-scaduto { border-left-color: var(--urgente); }
 .voce.l-presto { border-left-color: var(--presto); }
 .miniatura { width: 60px; height: 60px; border-radius: 12px; object-fit: cover; flex: none; background: var(--linea); display: grid; place-items: center; font-size: 24px; color: var(--tenue); }
@@ -184,3 +186,7 @@ input:focus { outline: none; border-color: var(--inchiostro); }
 @media (min-width: 600px) {
   .testata, .lista, .vuoto { max-width: 600px; margin-left: auto; margin-right: auto; }
 }
+
+/* Avvio */
+.caricamento { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--tenue); font-weight: 600; }
+.caricamento img { border-radius: 16px; }

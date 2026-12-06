@@ -1,5 +1,5 @@
 import { firebaseConfig, EMAIL_NEGOZIO, GIORNI_AVVISO } from "./config.js";
-import { countdown, formatoData, leggiData, giorniMancanti } from "./countdown.js";
+import { countdown, formatoData, leggiData, giorniMancanti, oggi } from "./countdown.js";
 import { comprimiFoto } from "./foto.js";
 import { scansiona } from "./scanner.js";
 import { creaDemo } from "./data-demo.js";
@@ -45,6 +45,7 @@ async function avvio() {
 }
 
 function mostraLogin() {
+  $("#caricamento").hidden = true;
   $("#v-lista").hidden = true;
   $("#v-login").hidden = false;
   $("#l-nome").value = memoria.get("nome") || "";
@@ -74,6 +75,7 @@ $("#f-login").addEventListener("submit", async (e) => {
 });
 
 function mostraLista() {
+  $("#caricamento").hidden = true;
   $("#v-login").hidden = true;
   $("#v-lista").hidden = false;
   stopAscolto?.();
@@ -94,13 +96,58 @@ function mostraLista() {
 }
 
 // ── Lista ────────────────────────────────────────────────────
+// Ogni prodotto ha il suo <li> che viene creato una volta e poi riusato:
+// cambiare scheda, cercare o ricevere un aggiornamento non ricostruisce più
+// tutta la lista (con 500 foto era la parte più lenta dell'app).
+const voci = new Map(); // id → { firma, el }
+
+function firmaDi(p, giorno) {
+  const f = p.foto || "";
+  return [p.nome, p.codice, p.scadenza, p.da, f.length, f.slice(-24), giorno].join("|");
+}
+
+function creaVoce(p) {
+  const c = countdown(p.scadenza);
+  const li = document.createElement("li");
+  li.className = `voce l-${c.livello}`;
+  li.dataset.id = p.id;
+  const img = p.foto
+    ? `<img class="miniatura" src="${p.foto}" alt="" loading="lazy" decoding="async" width="60" height="60" />`
+    : `<div class="miniatura">📦</div>`;
+  li.innerHTML = `${img}
+    <div class="info">
+      <div class="nome">${esc(p.nome)}</div>
+      <div class="dati">${formatoData(p.scadenza)}${p.codice ? " · " + esc(p.codice) : ""}</div>
+      <span class="pill l-${c.livello}">${c.testo}</span>
+    </div>`;
+  return li;
+}
+
+function voceDi(p, giorno) {
+  const firma = firmaDi(p, giorno);
+  let v = voci.get(p.id);
+  if (!v || v.firma !== firma) {
+    v = { firma, el: creaVoce(p) };
+    voci.set(p.id, v);
+  }
+  return v.el;
+}
+
 function disegna() {
-  const daRitirare = prodotti.filter((p) => giorniMancanti(p.scadenza) <= GIORNI_AVVISO);
+  const giorno = oggi().getTime(); // a mezzanotte cambia e i countdown si rifanno
+  const giorni = new Map(prodotti.map((p) => [p.id, giorniMancanti(p.scadenza)]));
+  const daRitirare = prodotti.filter((p) => giorni.get(p.id) <= GIORNI_AVVISO);
   $("#n-ritirare").textContent = daRitirare.length;
   $("#n-tutti").textContent = prodotti.length;
 
+  // via dalla memoria le voci dei prodotti che non ci sono più
+  if (voci.size > prodotti.length) {
+    const vivi = new Set(prodotti.map((p) => p.id));
+    for (const id of voci.keys()) if (!vivi.has(id)) voci.delete(id);
+  }
+
   const r = $("#riepilogo");
-  const scaduti = daRitirare.filter((p) => giorniMancanti(p.scadenza) < 0).length;
+  const scaduti = daRitirare.filter((p) => giorni.get(p.id) < 0).length;
   if (daRitirare.length) {
     r.className = "riepilogo allarme";
     r.innerHTML = `${daRitirare.length} ${daRitirare.length === 1 ? "prodotto da ritirare" : "prodotti da ritirare"}
@@ -114,22 +161,8 @@ function disegna() {
   const q = ricerca.trim().toLowerCase();
   if (q) vista = vista.filter((p) => p.nome.toLowerCase().includes(q) || (p.codice || "").includes(q));
 
-  $("#lista").innerHTML = vista
-    .map((p) => {
-      const c = countdown(p.scadenza);
-      const img = p.foto
-        ? `<img class="miniatura" src="${p.foto}" alt="" loading="lazy" />`
-        : `<div class="miniatura">📦</div>`;
-      return `<li class="voce l-${c.livello}" data-id="${esc(p.id)}">
-        ${img}
-        <div class="info">
-          <div class="nome">${esc(p.nome)}</div>
-          <div class="dati">${formatoData(p.scadenza)}${p.codice ? " · " + esc(p.codice) : ""}</div>
-          <span class="pill l-${c.livello}">${c.testo}</span>
-        </div>
-      </li>`;
-    })
-    .join("");
+  // replaceChildren sposta i nodi già pronti: niente HTML da rileggere
+  $("#lista").replaceChildren(...vista.map((p) => voceDi(p, giorno)));
 
   const v = $("#vuoto");
   v.hidden = vista.length > 0;
@@ -147,9 +180,14 @@ document.querySelectorAll(".scheda").forEach((b) =>
     disegna();
   })
 );
+// La ricerca aspetta un attimo che finisci di scrivere invece di ridisegnare a ogni lettera
+let timerRicerca;
 $("#cerca").addEventListener("input", (e) => {
-  ricerca = e.target.value;
-  disegna();
+  clearTimeout(timerRicerca);
+  timerRicerca = setTimeout(() => {
+    ricerca = e.target.value;
+    disegna();
+  }, 150);
 });
 $("#lista").addEventListener("click", (e) => {
   const li = e.target.closest(".voce");
